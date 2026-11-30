@@ -31,7 +31,7 @@
         <div class="grid">
           <div class="card benefit"><div class="icon">🎥</div><h3>Cours en vidéo</h3><p>Des leçons courtes et organisées, à regarder quand vous voulez.</p></div>
           <div class="card benefit"><div class="icon">♾️</div><h3>Accès à vie</h3><p>Un paiement unique par cours, et vous gardez l'accès.</p></div>
-          <div class="card benefit"><div class="icon">🔒</div><h3>Paiement sécurisé</h3><p>Le paiement est géré par Stripe, leader du paiement en ligne.</p></div>
+          <div class="card benefit"><div class="icon">🔒</div><h3>Paiement sécurisé</h3><p id="pay-benefit">Le paiement est géré par Stripe, leader du paiement en ligne.</p></div>
         </div>
       </div>
     </section>
@@ -70,9 +70,12 @@
   </footer>
 
   <script type="module">
-    import { supabase, renderLayout, courseCard, $ } from "./assets/app.js";
+    import { supabase, renderLayout, courseCard, $, mobileMoneyActive } from "./assets/app.js";
 
     await renderLayout();
+    if (mobileMoneyActive()) {
+      $("#pay-benefit").textContent = "Par carte bancaire avec Stripe, ou par Mobile Money (Orange Money, MTN MoMo, Moov, Wave) depuis l'Afrique.";
+    }
     const box = $("#catalogue");
 
     if (!supabase) {

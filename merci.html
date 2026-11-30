@@ -41,7 +41,11 @@
     const slug = param("c");
     const user = await getUser();
 
-    // Le paiement est confirmé par Stripe via le webhook : on attend quelques secondes que l'accès soit créé.
+    // Le paiement est confirmé par le serveur (Stripe ou Mobile Money) : on attend que l'accès soit créé.
+    const tx = param("tx"); // référence d'un paiement Mobile Money
+    const maxTries = tx ? 45 : 10; // Mobile Money : jusqu'à ~1 min 30 le temps de valider sur le téléphone
+    if (tx) $("#status").textContent = "Paiement Mobile Money en cours de confirmation… Si ce n'est pas déjà fait, validez la demande avec votre code secret sur votre téléphone.";
+
     async function check(tries = 0) {
       if (!supabase || !user || !slug) { $("#status").textContent = "Votre accès sera visible dans « Mes cours »."; $("#go").classList.remove("hidden"); return; }
       const { data: course } = await supabase.from("courses").select("id").eq("slug", slug).maybeSingle();
@@ -52,10 +56,25 @@
         $("#status").textContent = "Votre accès est activé. Bon apprentissage !";
         $("#go").href = "cours.html?c=" + encodeURIComponent(slug);
         $("#go").classList.remove("hidden");
-      } else if (tries < 10) {
+        return;
+      }
+      if (tx) {
+        const { data: achat } = await supabase.from("purchases").select("status").eq("provider_tx", tx).maybeSingle();
+        if (achat?.status === "failed") {
+          document.querySelector("h1").textContent = "Paiement non abouti";
+          $("#status").textContent = "Le paiement Mobile Money a été refusé ou annulé. Aucun montant n'a été débité.";
+          $("#go").textContent = "Réessayer";
+          $("#go").href = "cours.html?c=" + encodeURIComponent(slug);
+          $("#go").classList.remove("hidden");
+          return;
+        }
+      }
+      if (tries < maxTries) {
         setTimeout(() => check(tries + 1), 2000);
       } else {
-        $("#status").textContent = "Le paiement est bien reçu, l'accès peut prendre une minute. Actualisez la page ou consultez « Mes cours ». Un souci ? Contactez-nous.";
+        $("#status").textContent = tx
+          ? "Nous n'avons pas encore reçu la confirmation de votre opérateur. Si vous avez validé le paiement, l'accès apparaîtra dans « Mes cours » d'ici quelques minutes. Un souci ? Contactez-nous en indiquant la référence " + tx + "."
+          : "Le paiement est bien reçu, l'accès peut prendre une minute. Actualisez la page ou consultez « Mes cours ». Un souci ? Contactez-nous.";
         $("#go").classList.remove("hidden");
       }
     }

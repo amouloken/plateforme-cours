@@ -1,6 +1,6 @@
 # MouloAcademy — guide d'installation
 
-Site de cours vidéo (style Udemy) : les enseignants publient des cours à partir de liens YouTube, Vimeo ou Bunny Stream, les élèves créent un compte et achètent les cours avec Stripe.
+Site de cours vidéo (style Udemy) : les enseignants publient des cours à partir de liens YouTube, Vimeo ou Bunny Stream, les élèves créent un compte et achètent les cours par carte bancaire (Stripe) ou par Mobile Money (CinetPay : Orange Money, MTN MoMo, Moov, Wave).
 
 Version 1 : vous êtes le seul enseignant, mais tout est prévu pour en accueillir d'autres plus tard (chaque cours appartient à un enseignant, et les reversements Stripe Connect sont déjà préparés).
 
@@ -10,7 +10,8 @@ Version 1 : vous êtes le seul enseignant, mais tout est prévu pour en accueill
 |---|---|---|
 | **GitHub Pages** | héberge les pages du site (HTML/CSS) | gratuit |
 | **Supabase** | comptes élèves, base de données des cours, sécurité | gratuit pour démarrer |
-| **Stripe** | paiement des cours | commission Stripe par vente |
+| **Stripe** | paiement par carte | commission Stripe par vente |
+| **CinetPay** | paiement Mobile Money (Afrique) | commission CinetPay par vente |
 
 La sécurité est gérée **dans la base de données** : le lien d'une vidéo payante n'est envoyé qu'aux élèves qui ont acheté le cours. Le prix est relu côté serveur au moment du paiement, donc personne ne peut le modifier dans son navigateur.
 
@@ -29,7 +30,8 @@ assets/style.css      Design (couleurs dans :root)
 assets/config.js      ⚠️ À remplir avec vos clés Supabase
 assets/app.js         Fonctions communes
 supabase/schema.sql   Base de données + règles de sécurité
-supabase/functions/   Paiement Stripe (2 fonctions serveur)
+supabase/functions/   Paiement Stripe (2 fonctions) et Mobile Money (2 fonctions)
+supabase/migrations/  Mises à jour de la base à exécuter une fois
 ```
 
 ---
@@ -94,6 +96,42 @@ Menu **Edge Functions > Secrets**, ajoutez :
 
 ### 4d. Tester
 Achetez un de vos cours avec la carte de test `4242 4242 4242 4242` (date future, n'importe quel code). Vous arrivez sur la page Merci, puis le cours apparaît dans **Mes cours**, et l'achat dans les statistiques de l'Espace enseignant.
+
+---
+
+## Étape 5 — Activer le paiement Mobile Money (CinetPay)
+
+Les élèves choisissent sur la page du cours : **Carte bancaire** (Stripe, inchangé) ou **Mobile Money**. Le prix en francs CFA est calculé à partir du prix en euros (taux fixe 655,957, arrondi au multiple de 5 supérieur), ou fixé à la main dans l'Espace enseignant. Tant que `MOBILE_MONEY` vaut `false` dans `assets/config.js`, rien ne change sur le site.
+
+### 5a. Ouvrir le compte CinetPay
+1. Créez un compte marchand sur **cinetpay.com** et faites valider votre dossier (pièce d'identité, et documents de l'entreprise si demandés).
+2. Dans le back-office CinetPay, menu **Intégrations** : notez votre **API Key** et votre **Site ID**.
+3. Vérifiez les pays et opérateurs activés sur votre compte, et gardez la liste `PAYS_MOBILE_MONEY` de `assets/config.js` (et `PAYS` dans `supabase/functions/mobile-payment/index.ts`) cohérente avec eux.
+
+### 5b. Mettre à jour la base
+Supabase > **SQL Editor** : collez `supabase/migrations/2026-11-30-mobile-money.sql`, puis **Run** (une seule fois). Les achats Stripe existants ne sont pas modifiés.
+
+### 5c. Créer les deux fonctions
+Menu **Edge Functions > Deploy a new function > Via Editor** :
+
+1. **`mobile-payment`** : contenu de `supabase/functions/mobile-payment/index.ts` (laissez « Verify JWT » activé).
+2. **`mobile-webhook`** : contenu de `supabase/functions/mobile-webhook/index.ts`, puis **désactivez « Verify JWT »** (CinetPay ne se connecte pas comme un utilisateur ; le statut de chaque paiement est revérifié auprès de CinetPay avant d'ouvrir l'accès).
+
+### 5d. Ajouter les secrets
+Menu **Edge Functions > Secrets** :
+
+| Nom | Valeur |
+|---|---|
+| `CINETPAY_API_KEY` | votre API Key CinetPay |
+| `CINETPAY_SITE_ID` | votre Site ID CinetPay |
+
+(`SITE_URL` existe déjà depuis l'étape 4.)
+
+### 5e. Allumer le Mobile Money sur le site
+Dans `assets/config.js`, mettez `MOBILE_MONEY: true`, puis enregistrez sur GitHub. Le choix « Mobile Money » apparaît sur les pages des cours payants, et le champ « Prix en FCFA » dans l'Espace enseignant.
+
+### 5f. Tester
+Achetez un cours à petit prix avec votre propre numéro Mobile Money : vous êtes envoyé sur la page CinetPay, vous validez avec votre code secret, puis vous revenez sur la page Merci et le cours apparaît dans **Mes cours**. Le paiement apparaît dans la table `purchases` avec `provider = cinetpay` et dans les statistiques (total en FCFA séparé du total en euros). Remboursement Mobile Money : faites-le depuis le back-office CinetPay, puis supprimez la ligne de la table `enrollments` de l'élève.
 
 ---
 

@@ -39,9 +39,10 @@
 
         <aside class="course-aside card">
           <img id="c-cover" class="course-cover hidden" alt="" style="border-radius:10px;margin-bottom:16px">
-          <p class="price" id="c-price"></p>
+          <p class="price" id="c-price" style="margin-bottom:4px"></p>
+          <p class="muted hidden" id="c-price-fcfa" style="margin-top:0"></p>
           <div id="c-action"></div>
-          <p class="muted" style="font-size:.9rem;margin-bottom:0">Accès à vie · Paiement sécurisé par Stripe</p>
+          <p class="muted" id="c-secure" style="font-size:.9rem;margin-bottom:0">Accès à vie · Paiement sécurisé</p>
         </aside>
       </div>
     </section>
@@ -55,7 +56,8 @@
   </footer>
 
   <script type="module">
-    import { supabase, renderLayout, param, escapeHtml, formatPrice, showNotice, $ } from "./assets/app.js";
+    import { supabase, renderLayout, param, escapeHtml, formatPrice, showNotice, $, CONFIG,
+             priceFcfa, formatFcfa, mobileMoneyActive, guessMobileCountry, rememberMobileCountry } from "./assets/app.js";
 
     const { user } = await renderLayout();
     const msg = $("#msg");
@@ -81,6 +83,16 @@
         $("#c-price").textContent = formatPrice(course.price_cents, course.currency);
         if (course.cover_url) { $("#c-cover").src = course.cover_url; $("#c-cover").classList.remove("hidden"); }
         if (!course.is_published) showNotice(msg, "Brouillon : ce cours n'est visible que par vous.", "warn");
+        if (param("paiement") === "echec") showNotice(msg, "Le paiement Mobile Money n'a pas abouti et rien n'a été débité. Vous pouvez réessayer.", "error");
+
+        // Prix en francs CFA pour le paiement Mobile Money
+        const fcfa = priceFcfa(course);
+        const mobileOk = mobileMoneyActive() && fcfa > 0;
+        if (mobileOk) {
+          $("#c-price-fcfa").textContent = "ou " + formatFcfa(fcfa) + " par Mobile Money";
+          $("#c-price-fcfa").classList.remove("hidden");
+          $("#c-secure").textContent = "Accès à vie · Carte bancaire ou Mobile Money";
+        }
 
         const { data: lessons = [] } = await supabase
           .from("lessons")
@@ -114,7 +126,56 @@
             ? `<a class="btn" href="lecon.html?c=${encodeURIComponent(slug)}&l=${first.id}">Accéder au cours</a>`
             : `<p class="badge badge-success">Vous êtes inscrit</p>`;
         } else {
-          action.innerHTML = `<button class="btn" id="buy">${course.price_cents ? "Acheter ce cours" : "S'inscrire gratuitement"}</button>`;
+          // Choix du moyen de paiement : carte (Stripe) ou Mobile Money (CinetPay)
+          const pays = CONFIG.PAYS_MOBILE_MONEY || [];
+          const guess = guessMobileCountry();
+          let method = mobileOk && guess.probable ? "mobile" : "carte";
+          let iso = guess.iso;
+          const paysCourant = () => pays.find((p) => p.iso === iso) || pays[0];
+
+          action.innerHTML = (course.price_cents && mobileOk ? `
+            <p style="margin:12px 0 8px;font-weight:600">Moyen de paiement</p>
+            <div class="paymethods" role="radiogroup" aria-label="Moyen de paiement">
+              <button type="button" class="paymethod" data-m="carte" role="radio">💳 <span>Carte bancaire</span></button>
+              <button type="button" class="paymethod" data-m="mobile" role="radio">📱 <span>Mobile Money</span></button>
+            </div>
+            <div id="pay-mobile" class="form hidden" style="margin-top:12px;gap:10px">
+              <label>Votre pays
+                <select id="pm-pays">${pays.map((p) => `<option value="${p.iso}">${escapeHtml(p.nom)}</option>`).join("")}</select>
+              </label>
+              <label><span>Numéro Mobile Money <span class="muted" style="font-weight:400">(facultatif)</span></span>
+                <span class="phone-field"><span id="pm-indicatif"></span><input id="pm-tel" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="6 90 00 00 00"></span>
+              </label>
+              <p class="muted" id="pm-ops" style="font-size:.85rem;margin:0"></p>
+            </div>` : "") + `
+            <button class="btn" id="buy" style="width:100%;margin-top:14px">${course.price_cents ? "Acheter ce cours" : "S'inscrire gratuitement"}</button>
+            <p class="muted hidden" id="pay-hint" style="font-size:.85rem;margin:8px 0 0"></p>`;
+
+          function refreshPay() {
+            if (!course.price_cents || !mobileOk) return;
+            document.querySelectorAll(".paymethod").forEach((b) => {
+              const on = b.dataset.m === method;
+              b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
+            });
+            $("#pay-mobile").classList.toggle("hidden", method !== "mobile");
+            const p = paysCourant();
+            $("#pm-pays").value = p.iso;
+            $("#pm-indicatif").textContent = p.indicatif;
+            $("#pm-ops").textContent = "Accepté : " + p.operateurs.join(", ") + ". Vous confirmez avec votre code secret sur votre téléphone.";
+            $("#buy").textContent = method === "mobile"
+              ? "Payer " + formatFcfa(fcfa) + " par Mobile Money"
+              : "Payer " + formatPrice(course.price_cents, course.currency) + " par carte";
+            $("#pay-hint").textContent = method === "mobile"
+              ? "Vous serez redirigé vers la page de paiement sécurisée CinetPay."
+              : "Vous serez redirigé vers la page de paiement sécurisée Stripe.";
+            $("#pay-hint").classList.remove("hidden");
+          }
+          if (course.price_cents && mobileOk) {
+            document.querySelectorAll(".paymethod").forEach((b) => b.addEventListener("click", () => { method = b.dataset.m; refreshPay(); }));
+            $("#pm-pays").addEventListener("change", (e) => { iso = e.target.value; rememberMobileCountry(iso); refreshPay(); });
+            refreshPay();
+          }
+
           $("#buy").addEventListener("click", async () => {
             if (!user) { location.href = "connexion.html?mode=inscription&retour=" + encodeURIComponent("cours.html?c=" + slug); return; }
             const btn = $("#buy");
@@ -127,11 +188,19 @@
               return;
             }
 
-            // Cours payant : création d'une session Stripe Checkout côté serveur
-            const { data, error } = await supabase.functions.invoke("create-checkout", { body: { course_id: course.id } });
+            // Cours payant : la page de paiement est créée côté serveur (le prix est lu dans la base)
+            const mobile = mobileOk && method === "mobile";
+            const body = mobile
+              ? { course_id: course.id, country: paysCourant().iso, phone: ($("#pm-tel").value || "").replace(/\D/g, "").replace(/^0+/, "") }
+              : { course_id: course.id };
+            if (mobile) rememberMobileCountry(body.country);
+            const { data, error } = await supabase.functions.invoke(mobile ? "mobile-payment" : "create-checkout", { body });
             if (error || !data?.url) {
-              showNotice(msg, "Le paiement n'a pas pu démarrer. Réessayez dans un instant.", "error");
-              btn.disabled = false; btn.textContent = "Acheter ce cours";
+              let detail = "";
+              try { detail = (await error?.context?.json())?.error || ""; } catch { /* réponse non JSON */ }
+              showNotice(msg, "Le paiement n'a pas pu démarrer. " + (detail ? detail + " " : "") + "Réessayez dans un instant.", "error");
+              btn.disabled = false;
+              if (mobileOk) refreshPay(); else btn.textContent = "Acheter ce cours";
               return;
             }
             location.href = data.url;

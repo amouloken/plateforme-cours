@@ -41,6 +41,10 @@
                   <label>Prix en euros (0 = gratuit)<input name="price" type="number" min="0" step="0.01" value="0" required></label>
                   <label>Image de couverture (lien)<input name="cover_url" type="url" placeholder="https://…"></label>
                 </div>
+                <label id="field-fcfa" class="hidden">Prix Mobile Money en FCFA (facultatif)
+                  <input name="price_fcfa" type="number" min="0" step="5" placeholder="Vide = conversion automatique">
+                  <span class="muted" style="font-weight:normal;font-size:.85rem" id="fcfa-hint">Laissez vide pour convertir le prix en euros automatiquement.</span>
+                </label>
                 <label class="inline"><input type="checkbox" name="is_published"> Publier le cours (visible dans le catalogue)</label>
                 <div style="display:flex;gap:12px;flex-wrap:wrap">
                   <button class="btn" type="submit">Enregistrer le cours</button>
@@ -94,7 +98,8 @@
   </footer>
 
   <script type="module">
-    import { supabase, renderLayout, requireUser, isTeacher, escapeHtml, formatPrice, slugify, detectProvider, showNotice, $ } from "./assets/app.js";
+    import { supabase, renderLayout, requireUser, isTeacher, escapeHtml, formatPrice, slugify, detectProvider, showNotice, $,
+             mobileMoneyActive, formatFcfa, priceFcfa } from "./assets/app.js";
 
     const { profile } = await renderLayout();
     const msg = $("#msg");
@@ -139,12 +144,14 @@
     }
 
     async function loadStats() {
-      const { data: sales = [] } = await supabase.from("purchases").select("amount_cents, teacher_amount_cents, status").eq("teacher_id", user.id).eq("status", "paid");
+      const { data: sales = [] } = await supabase.from("purchases").select("amount_cents, teacher_amount_cents, currency, status").eq("teacher_id", user.id).eq("status", "paid");
       const { count } = await supabase.from("enrollments").select("id, course:courses!inner(teacher_id)", { count: "exact", head: true }).eq("course.teacher_id", user.id);
-      const total = sales.reduce((s, p) => s + p.amount_cents, 0);
+      // Totaux séparés par devise : euros (carte) et francs CFA (Mobile Money)
+      const total = sales.filter((p) => (p.currency || "eur") === "eur").reduce((s, p) => s + p.amount_cents, 0);
+      const totalFcfa = sales.filter((p) => ["xaf", "xof"].includes(p.currency)).reduce((s, p) => s + p.amount_cents, 0);
       $("#stats").innerHTML = `<strong>Statistiques</strong>
         <p style="margin:8px 0 0">Élèves inscrits : <strong>${count ?? 0}</strong></p>
-        <p style="margin:4px 0 0">Ventes : <strong>${sales.length}</strong> · ${formatPrice(total) === "Gratuit" ? "0 €" : formatPrice(total)}</p>`;
+        <p style="margin:4px 0 0">Ventes : <strong>${sales.length}</strong> · ${formatPrice(total) === "Gratuit" ? "0 €" : formatPrice(total)}${totalFcfa ? " · " + formatFcfa(totalFcfa) : ""}</p>`;
     }
 
     function selectCourse(course) {
@@ -162,11 +169,23 @@
         cf.subtitle.value = course.subtitle || "";
         cf.description.value = course.description || "";
         cf.price.value = (course.price_cents / 100).toFixed(2);
+        cf.price_fcfa.value = course.price_fcfa || "";
         cf.cover_url.value = course.cover_url || "";
         cf.is_published.checked = course.is_published;
         $("#view-course").href = "cours.html?c=" + encodeURIComponent(course.slug);
         loadLessons();
       }
+    }
+
+    if (mobileMoneyActive()) {
+      $("#field-fcfa").classList.remove("hidden");
+      const hint = () => {
+        const auto = priceFcfa({ price_cents: Math.round(parseFloat(cf.price.value || "0") * 100), currency: "eur" });
+        $("#fcfa-hint").textContent = auto ? "Laissez vide pour utiliser la conversion automatique : " + formatFcfa(auto) + "." : "Cours gratuit : pas de paiement.";
+      };
+      cf.price.addEventListener("input", hint);
+      cf.addEventListener("reset", () => setTimeout(hint));
+      hint();
     }
 
     cf.title.addEventListener("input", () => { if (!cf.slug.dataset.touched) cf.slug.value = slugify(cf.title.value); });
@@ -185,6 +204,11 @@
         cover_url: cf.cover_url.value.trim() || null,
         is_published: cf.is_published.checked,
       };
+      if (mobileMoneyActive()) {
+        const f = parseInt(cf.price_fcfa.value || "0", 10);
+        if (f && f % 5) return showNotice(msg, "Le prix en FCFA doit être un multiple de 5 (exigence des opérateurs Mobile Money).", "error");
+        row.price_fcfa = f || null;
+      }
       const q = current
         ? supabase.from("courses").update(row).eq("id", current.id).select().single()
         : supabase.from("courses").insert(row).select().single();
