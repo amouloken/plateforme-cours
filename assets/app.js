@@ -3,6 +3,7 @@
 // ============================================================
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 import { CONFIG } from "./config.js";
+export { CONFIG };
 
 export const isConfigured =
   CONFIG.SUPABASE_URL.startsWith("https://") &&
@@ -25,6 +26,42 @@ export function formatPrice(cents, currency = "eur") {
   if (!cents) return "Gratuit";
   return new Intl.NumberFormat("fr-FR", { style: "currency", currency: currency.toUpperCase() })
     .format(cents / 100);
+}
+
+// ---------- Prix en francs CFA (Mobile Money) ----------
+// Même calcul que la fonction serveur "mobile-payment" : prix FCFA fixé par
+// l'enseignant, sinon conversion de l'euro au taux fixe, arrondie au multiple de 5 supérieur.
+export function priceFcfa(course) {
+  if (!course?.price_cents) return 0;
+  if (course.price_fcfa) return course.price_fcfa;
+  if ((course.currency || "eur").toLowerCase() !== "eur") return 0;
+  return Math.ceil((course.price_cents / 100) * CONFIG.EUR_TO_FCFA / 5) * 5;
+}
+
+export function formatFcfa(amount) {
+  return new Intl.NumberFormat("fr-FR").format(amount) + " FCFA";
+}
+
+export const mobileMoneyActive = () => !!CONFIG.MOBILE_MONEY && (CONFIG.PAYS_MOBILE_MONEY || []).length > 0;
+
+// Pays Mobile Money probable du visiteur (choix mémorisé, sinon fuseau horaire)
+const FUSEAUX = {
+  "Africa/Douala": "CM", "Africa/Abidjan": "CI", "Africa/Dakar": "SN", "Africa/Porto-Novo": "BJ",
+  "Africa/Lome": "TG", "Africa/Ouagadougou": "BF", "Africa/Bamako": "ML", "Africa/Niamey": "NE",
+};
+export function guessMobileCountry() {
+  let saved = null;
+  try { saved = localStorage.getItem("pays_mobile_money"); } catch { /* navigation privée */ }
+  const list = CONFIG.PAYS_MOBILE_MONEY || [];
+  if (saved && list.some((p) => p.iso === saved)) return { iso: saved, probable: true };
+  let tz = "";
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { /* ignoré */ }
+  const iso = FUSEAUX[tz];
+  if (iso && list.some((p) => p.iso === iso)) return { iso, probable: true };
+  return { iso: list[0]?.iso, probable: tz.startsWith("Africa/") };
+}
+export function rememberMobileCountry(iso) {
+  try { localStorage.setItem("pays_mobile_money", iso); } catch { /* ignoré */ }
 }
 
 export function slugify(text) {
