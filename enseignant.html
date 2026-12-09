@@ -104,6 +104,24 @@
     const { profile } = await renderLayout();
     const msg = $("#msg");
     const user = supabase ? await requireUser() : null;
+    if (user?.id === "25142e1e-8126-4fd0-a454-b63a113d6b05") {
+      const test = document.createElement("button");
+      test.type = "button";
+      test.className = "btn btn-outline";
+      test.textContent = "Vérifier la connexion CinetPay Sandbox";
+      msg.before(test);
+      test.onclick = async () => {
+        test.disabled = true;
+        showNotice(msg, "Vérification en cours…");
+        try {
+          const { data, error } = await supabase.functions.invoke("cinetpay-sandbox", { body: {} });
+          const details = error?.context ? await error.context.json().catch(() => null) : null;
+          showNotice(msg, data?.connected ? "Connexion CinetPay Sandbox vérifiée. Aucun paiement lancé." : (details?.error || "La connexion CinetPay Sandbox n’a pas pu être vérifiée."), data?.connected ? "success" : "error");
+        } catch {
+          showNotice(msg, "La connexion CinetPay Sandbox n’a pas pu être vérifiée.", "error");
+        } finally { test.disabled = false; }
+      };
+    }
 
     let courses = [];
     let current = null; // cours sélectionné
