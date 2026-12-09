@@ -110,6 +110,44 @@
       test.className = "btn btn-outline";
       test.textContent = "Vérifier la connexion CinetPay Sandbox";
       msg.before(test);
+      const purchase = document.createElement("button");
+      const verify = document.createElement("button");
+      const openPayment = document.createElement("a");
+      const txKey = "mouloacademy-cinetpay-test";
+      for (const control of [purchase, verify, openPayment]) {
+        control.className = "btn btn-outline";
+        msg.before(control);
+      }
+      purchase.type = verify.type = "button";
+      purchase.textContent = "Créer un paiement fictif de 500 FCFA";
+      verify.textContent = "Vérifier le statut du test";
+      verify.hidden = !sessionStorage.getItem(txKey);
+      openPayment.textContent = "Ouvrir le paiement Sandbox";
+      openPayment.hidden = true;
+      openPayment.classList.add("hidden");
+      async function runSandbox(button, body) {
+        button.disabled = true;
+        showNotice(msg, "Test Sandbox en cours…");
+        try {
+          const { data, error } = await supabase.functions.invoke("cinetpay-sandbox", { body });
+          if (error) {
+            const details = await error.context?.json().catch(() => null);
+            throw new Error(details?.error || "Le test Sandbox a échoué.");
+          }
+          if (data.url && data.transaction) {
+            sessionStorage.setItem(txKey, data.transaction);
+            openPayment.href = data.url;
+            openPayment.hidden = false;
+            openPayment.classList.remove("hidden");
+            verify.hidden = false;
+            showNotice(msg, "Paiement fictif créé. Ouvre la page Sandbox pour le simuler.", "success");
+          } else showNotice(msg, "Statut CinetPay Sandbox : " + data.status, "success");
+        } catch (error) {
+          showNotice(msg, error.message, "error");
+        } finally { button.disabled = false; }
+      }
+      purchase.onclick = () => runSandbox(purchase, { action: "checkout" });
+      verify.onclick = () => runSandbox(verify, { action: "status", transaction: sessionStorage.getItem(txKey) });
       test.onclick = async () => {
         test.disabled = true;
         showNotice(msg, "Vérification en cours…");
